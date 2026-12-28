@@ -28,7 +28,11 @@ let cap = 1024;
 while (cap < n / 5) cap <<= 1;
 let mask = cap - 1;
 let tab = new Int32Array(cap);
+let count = 0;
+let limit = (cap * 0.8) | 0;
 
+// Used only when rehashing on growth; the main loop inlines the same
+// computation, as a call per line measurably costs time.
 function hashLine(s: number, end: number, len: number): number {
   if (len <= 8) {
     let w1: number, w2 = 0;
@@ -53,6 +57,7 @@ function grow(): void {
   const old = tab;
   cap <<= 1;
   mask = cap - 1;
+  limit = (cap * 0.8) | 0;
   tab = new Int32Array(cap);
   for (let i = 0; i < old.length; i++) {
     const st = old[i];
@@ -85,9 +90,26 @@ while (true) {
     len = end;
     u[0] = firstByte;
   }
-  const h = hashLine(s, end, len);
+  let h: number;
+  if (len <= 8) {
+    let w1: number, w2 = 0;
+    if (len >= 4) {
+      w1 = u[s] | (u[s + 1] << 8) | (u[s + 2] << 16) | (u[s + 3] << 24);
+      const t = end - 4;
+      w2 = u[t] | (u[t + 1] << 8) | (u[t + 2] << 16) | (u[t + 3] << 24);
+    } else {
+      w1 = u[s] | (len > 1 ? u[s + 1] << 8 : 0) | (len > 2 ? u[s + 2] << 16 : 0);
+    }
+    h = Math.imul(w1, 0x9e3779b1) ^ Math.imul(w2 ^ len, 0x85ebca6b);
+  } else {
+    h = len | 0;
+    for (let j = s; j + 4 <= end; j += 4) {
+      h = Math.imul(h ^ (u[j] | (u[j + 1] << 8) | (u[j + 2] << 16) | (u[j + 3] << 24)), 0x9e3779b1);
+    }
+    const t = end - 4;
+    h = Math.imul(h ^ (u[t] | (u[t + 1] << 8) | (u[t + 2] << 16) | (u[t + 3] << 24)), 0x85ebca6b);
+  }
   let slot = (h ^ (h >>> 16)) & mask;
-  let probes = 0;
   for (;;) {
     const st = tab[slot];
     if (st === 0) {
@@ -97,6 +119,7 @@ while (true) {
         for (let j = end; j >= s; j--) u[--wp] = u[j];
       }
       tab[slot] = wp + 1;
+      if (++count > limit) grow();
       break;
     }
     const o = st - 1;
@@ -108,11 +131,6 @@ while (true) {
     }
     if (eq) break; // seen later in the file: this copy is dropped
     slot = (slot + 1) & mask;
-    if (++probes > 128) {
-      grow();
-      slot = (h ^ (h >>> 16)) & mask;
-      probes = 0;
-    }
   }
   if (end === firstLF) break;
   end = s - 1;
